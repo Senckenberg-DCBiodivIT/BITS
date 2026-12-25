@@ -96,13 +96,17 @@ class Cache:
             return False
         
         # Cache structure: {item_normalized: {kind: {name: value}}}
-        item_cache = self.__cache_items.get(item_normalized, {})
-        kind_cache = item_cache.get(kind_name["kind"], {})
-        
-        if kind_name["name"] in kind_cache:
-            return kind_cache[kind_name["name"]]
-        
-        return False
+        with self.__cache_items_lock:
+            item_cache = self.__cache_items.get(item_normalized, {})
+            kind_cache = item_cache.get(kind_name["kind"], {})
+            if kind_name["name"] not in kind_cache:
+                return False
+            entry = kind_cache[kind_name["name"]]
+            if isinstance(entry, dict) and "cache_time" in entry:
+                if (time.time() - entry["cache_time"]) > self.__CACHE_THRESHOLD:
+                    del kind_cache[kind_name["name"]]
+                    return False
+            return entry
 
     def set_item(self, kind_name: dict[str, str], item_normalized: str, value: Any) -> None:
         """
@@ -165,9 +169,10 @@ class Cache:
         temp_cache = {}
         
         if self.__CACHE_ENABLED and self.__CACHE_PERSIST:
-            temp_cache = self.__cache_items
+            with self.__cache_items_lock:
+                snapshot = json.dumps(self.__cache_items, indent=4, ensure_ascii=False)
             with open(self.__CACHE_FILENAME, 'w', encoding='utf-8') as file:
-                json.dump(temp_cache, file, indent=4, ensure_ascii=False)
+                file.write(snapshot)
 
     def __load_cache(self) -> None:
         """
